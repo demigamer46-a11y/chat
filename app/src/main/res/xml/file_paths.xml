@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_photos"
+        path="camera_photos/" />
+    <cache-path
+        name="shared_media"
+        path="shared_media/" />
+    <cache-path
+        name="video_playback"
+        path="video_playback/" />
+    <cache-path
+        name="video_drafts"
+        path="video_drafts/" />
+    <cache-path
+        name="camera_videos"
+        path="camera_videos/" />
+</paths>

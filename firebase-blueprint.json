@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "SchoolRegistry": {
+      "title": "SchoolRegistry",
+      "description": "Shared school pointer mapping the default workspace document to its active schoolId.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string", "description": "Active shared school identifier." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the Super Admin creator." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SchoolWorkspace": {
+      "title": "SchoolWorkspace",
+      "description": "Shared multi-user school workspace root document.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "name": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "name", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "SchoolMember": {
+      "title": "SchoolMember",
+      "description": "Binds an authenticated device Google UID to its verified portal role and enrolled classes inside a shared school.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"] },
+        "actorId": { "type": "string" },
+        "actorIds": { "type": "array" },
+        "enrolledClassIds": { "type": "array" },
+        "displayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "schoolId", "role", "actorId", "actorIds", "enrolledClassIds", "displayName", "updatedAt"]
+    },
+    "LoginDirectoryEntry": {
+      "title": "LoginDirectoryEntry",
+      "description": "Exact-key SHA-256 hashed credential lookup bucket (non-listable) enabling cross-device Admin and Student sign-in.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "entries": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "entries", "updatedAt"]
+    },
+    "SchoolAdmin": {
+      "title": "SchoolAdmin",
+      "description": "An administrator/teacher account added by the Super Admin within a school workspace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Shared schoolId of the school workspace." },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "claimDigest": { "type": "string" },
+        "active": { "type": "boolean" },
+        "canSendMessages": { "type": "boolean" },
+        "canUseMic": { "type": "boolean" },
+        "canSendMedia": { "type": "boolean" },
+        "canManageStudents": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "email", "phone", "passwordSalt", "passwordHash", "active", "createdAt", "updatedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "A school class group chat or Circular managed by admins where members send text, voice, photos, and videos.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "section": { "type": "string" },
+        "description": { "type": "string" },
+        "adminId": { "type": "string" },
+        "adminName": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSender": { "type": "string" },
+        "studentCount": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "section", "description", "adminId", "adminName", "lastMessageText", "lastMessageSender", "studentCount", "lastMessageAt", "createdAt", "updatedAt"]
+    },
+    "StudentMember": {
+      "title": "StudentMember",
+      "description": "A student enrolled in a specific school class with email/phone and password authentication.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "classId": { "type": "string" },
+        "className": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "claimDigest": { "type": "string" },
+        "addedByAdminName": { "type": "string" },
+        "canSendMessages": { "type": "boolean" },
+        "canSendVoice": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "classId", "className", "name", "passwordSalt", "passwordHash", "addedByAdminName", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A message (text, voice note, photo, or compressed video up to 106 MB) inside a school class with per-student read receipts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "classId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "TEACHER", "STUDENT"] },
+        "text": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "audioBase64": { "type": "string" },
+        "audioDurationMs": { "type": "integer" },
+        "videoBase64": { "type": "string" },
+        "videoThumbnailBase64": { "type": "string" },
+        "videoDurationMs": { "type": "integer" },
+        "videoSizeBytes": { "type": "integer" },
+        "videoChunkCount": { "type": "integer" },
+        "videoStorageMode": { "type": "string", "enum": ["", "inline", "chunked"] },
+        "seenByStudentIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "classId", "senderId", "senderName", "senderRole", "text", "imageBase64", "seenByStudentIds", "createdAt", "updatedAt"]
+    },
+    "SchoolPermissions": {
+      "title": "SchoolPermissions",
+      "description": "Super Admin master permissions controlling chat availability, microphone access, admin permissions, and student messaging.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "chatEnabled": { "type": "boolean" },
+        "superAdminMicEnabled": { "type": "boolean" },
+        "adminCanSendMessages": { "type": "boolean" },
+        "adminMicEnabled": { "type": "boolean" },
+        "adminMediaEnabled": { "type": "boolean" },
+        "adminCanManageStudents": { "type": "boolean" },
+        "studentsCanChat": { "type": "boolean" },
+        "studentsMicEnabled": { "type": "boolean" },
+        "studentsMediaEnabled": { "type": "boolean" },
+        "developerContact": { "type": "string" },
+        "chatDisabledReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "chatEnabled", "superAdminMicEnabled", "adminCanSendMessages", "adminMicEnabled", "adminMediaEnabled", "adminCanManageStudents", "studentsCanChat", "studentsMicEnabled", "studentsMediaEnabled", "developerContact", "chatDisabledReason", "createdAt", "updatedAt"]
+    },
+    "VideoChunk": {
+      "title": "VideoChunk",
+      "description": "An immutable binary MP4 chunk stored under a ChatMessage for videos up to 106 MB.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "classId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "chunkIndex": { "type": "integer" },
+        "dataBase64": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "classId", "messageId", "chunkIndex", "dataBase64", "sizeBytes", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/school_registry/{regId}": {
+      "schema": { "$ref": "#/entities/SchoolRegistry" },
+      "description": "Shared school workspace pointer for cross-device login."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/SchoolWorkspace" },
+      "description": "Shared school workspace root."
+    },
+    "/schools/{schoolId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/SchoolMember" },
+      "description": "Verified role bindings for authenticated users inside the school."
+    },
+    "/schools/{schoolId}/login_directory/{lookupKey}": {
+      "schema": { "$ref": "#/entities/LoginDirectoryEntry" },
+      "description": "Exact-key hashed authentication lookup index."
+    },
+    "/schools/{schoolId}/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/SchoolAdmin" },
+      "description": "School administrators created by the Super Admin."
+    },
+    "/schools/{schoolId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/SchoolClass" },
+      "description": "Class groups and Circular channel for WhatsApp-style messaging."
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentMember" },
+      "description": "Student enrollments across classes."
+    },
+    "/schools/{schoolId}/classes/{classId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages, voice notes, photos, and videos within a school class."
+    },
+    "/schools/{schoolId}/classes/{classId}/messages/{messageId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VideoChunk" },
+      "description": "Binary MP4 video chunks enabling compressed video uploads up to 106 MB."
+    },
+    "/schools/{schoolId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SchoolPermissions" },
+      "description": "Workspace-level Super Admin permissions and chat locks."
+    }
+  }
+}

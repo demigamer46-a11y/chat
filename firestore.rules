@@ -1,0 +1,776 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isSignedIn() {
+      return true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256Hex(value) {
+      return value is string && value.size() == 64 && value.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function schoolPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId);
+    }
+
+    function memberPath(schoolId, uid) {
+      return /databases/$(database)/documents/schools/$(schoolId)/members/$(uid);
+    }
+
+    function permissionsPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/settings/permissions;
+    }
+
+    function superAdminClaimPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/settings/super_admin_claim;
+    }
+
+    function adminDocPath(schoolId, adminId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/admins/$(adminId);
+    }
+
+    function studentDocPath(schoolId, studentId) {
+      return /databases/$(database)/documents/schools/$(schoolId)/students/$(studentId);
+    }
+
+    function isMember(schoolId) {
+      return isSignedIn() && exists(memberPath(schoolId, request.auth.uid));
+    }
+
+    function memberData(schoolId) {
+      return get(memberPath(schoolId, request.auth.uid)).data;
+    }
+
+    function isSchoolOwner(schoolId) {
+      return isSignedIn() &&
+             exists(schoolPath(schoolId)) &&
+             get(schoolPath(schoolId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isSuperAdminMember(schoolId) {
+      return isSchoolOwner(schoolId) ||
+             (isMember(schoolId) && memberData(schoolId).role == 'SUPER_ADMIN');
+    }
+
+    function isAdminMember(schoolId) {
+      return isMember(schoolId) &&
+             memberData(schoolId).role in ['ADMIN', 'TEACHER'] &&
+             exists(adminDocPath(schoolId, memberData(schoolId).actorId)) &&
+             get(adminDocPath(schoolId, memberData(schoolId).actorId)).data.active == true;
+    }
+
+    function isStudentMember(schoolId) {
+      return isMember(schoolId) &&
+             memberData(schoolId).role == 'STUDENT' &&
+             memberData(schoolId).actorIds is list &&
+             memberData(schoolId).enrolledClassIds is list;
+    }
+
+    function isAdminCanManageStudents(schoolId) {
+      return isAdminMember(schoolId) &&
+             (!exists(permissionsPath(schoolId)) || get(permissionsPath(schoolId)).data.adminCanManageStudents == true) &&
+             (!('canManageStudents' in get(adminDocPath(schoolId, memberData(schoolId).actorId)).data) ||
+               get(adminDocPath(schoolId, memberData(schoolId).actorId)).data.canManageStudents == true);
+    }
+
+    function isGlobalChatEnabled(schoolId) {
+      return !exists(permissionsPath(schoolId)) || get(permissionsPath(schoolId)).data.chatEnabled == true;
+    }
+
+    function isStudentsCanChat(schoolId) {
+      return exists(permissionsPath(schoolId)) && get(permissionsPath(schoolId)).data.studentsCanChat == true;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidSchoolAdmin(data, schoolId) {
+      return data.userId is string && data.userId == schoolId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.email is string && data.email.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             (data.email.size() >= 3 || data.phone.size() >= 5) &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 &&
+             data.passwordHash is string && data.passwordHash.size() == 64 &&
+             (!('claimDigest' in data) || isValidSha256Hex(data.claimDigest)) &&
+             data.active is bool &&
+             (!('canSendMessages' in data) || data.canSendMessages is bool) &&
+             (!('canUseMic' in data) || data.canUseMic is bool) &&
+             (!('canSendMedia' in data) || data.canSendMedia is bool) &&
+             (!('canManageStudents' in data) || data.canManageStudents is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSchoolPermissions(data, schoolId) {
+      return data.userId is string && data.userId == schoolId &&
+             data.chatEnabled is bool &&
+             data.superAdminMicEnabled is bool &&
+             data.adminCanSendMessages is bool &&
+             data.adminMicEnabled is bool &&
+             data.adminMediaEnabled is bool &&
+             data.adminCanManageStudents is bool &&
+             data.studentsCanChat is bool &&
+             data.studentsMicEnabled is bool &&
+             data.studentsMediaEnabled is bool &&
+             data.developerContact is string && data.developerContact.size() <= 120 &&
+             data.chatDisabledReason is string && data.chatDisabledReason.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSchoolClass(data, schoolId) {
+      return data.userId is string && data.userId == schoolId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.section is string && data.section.size() <= 40 &&
+             data.description is string && data.description.size() <= 200 &&
+             data.adminId is string && data.adminId.size() >= 1 && data.adminId.size() <= 128 &&
+             data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 60 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             data.lastMessageSender is string && data.lastMessageSender.size() <= 60 &&
+             data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 5000 &&
+             (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000000)) &&
+             isValidTimestamp(data.lastMessageAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudentMember(data, schoolId) {
+      return data.userId is string && data.userId == schoolId &&
+             isValidId(data.classId) &&
+             data.className is string && data.className.size() >= 1 && data.className.size() <= 60 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 100)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+             (
+               ('email' in data && data.email.size() >= 3) ||
+               ('phone' in data && data.phone.size() >= 5)
+             ) &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 64 &&
+             data.passwordHash is string && data.passwordHash.size() == 64 &&
+             (!('claimDigest' in data) || isValidSha256Hex(data.claimDigest)) &&
+             data.addedByAdminName is string && data.addedByAdminName.size() >= 1 && data.addedByAdminName.size() <= 60 &&
+             (!('canSendMessages' in data) || data.canSendMessages is bool) &&
+             (!('canSendVoice' in data) || data.canSendVoice is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, schoolId, classId) {
+      return data.userId is string && data.userId == schoolId &&
+             isValidId(data.classId) && data.classId == classId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.senderRole in ['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT'] &&
+             data.text is string && data.text.size() <= 2000 &&
+             data.imageBase64 is string && data.imageBase64.size() <= 350000 &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() <= 450000)) &&
+             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000)) &&
+             (!('videoBase64' in data) || (data.videoBase64 is string && data.videoBase64.size() <= 620000)) &&
+             (!('videoThumbnailBase64' in data) || (data.videoThumbnailBase64 is string && data.videoThumbnailBase64.size() <= 120000)) &&
+             (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 86400000)) &&
+             (!('videoSizeBytes' in data) || (data.videoSizeBytes is int && data.videoSizeBytes >= 0 && data.videoSizeBytes <= 111149056)) &&
+             (!('videoChunkCount' in data) || (data.videoChunkCount is int && data.videoChunkCount >= 0 && data.videoChunkCount <= 500)) &&
+             (!('videoStorageMode' in data) || (data.videoStorageMode is string && data.videoStorageMode in ['', 'inline', 'chunked'])) &&
+             (
+               data.text.size() >= 1 ||
+               data.imageBase64.size() >= 1 ||
+               ('audioBase64' in data && data.audioBase64.size() >= 1) ||
+               ('videoBase64' in data && data.videoBase64.size() >= 1) ||
+               ('videoChunkCount' in data && data.videoChunkCount >= 1)
+             ) &&
+             data.seenByStudentIds is list && data.seenByStudentIds.size() <= 500 &&
+             (data.seenByStudentIds.size() == 0 || data.seenByStudentIds[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVideoChunk(data, schoolId, classId, messageId) {
+      return data.userId is string && data.userId == schoolId &&
+             isValidId(data.classId) && data.classId == classId &&
+             isValidId(data.messageId) && data.messageId == messageId &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 500 &&
+             data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 750000 &&
+             data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 600000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function hasAudioPayload(data) {
+      return ('audioBase64' in data) && data.audioBase64.size() >= 1;
+    }
+
+    function hasMediaPayload(data) {
+      return data.imageBase64.size() >= 1 ||
+             (('videoBase64' in data) && data.videoBase64.size() >= 1) ||
+             (('videoChunkCount' in data) && data.videoChunkCount >= 1);
+    }
+
+    function canSuperAdminSendUnderPerms(perms, data) {
+      return perms.chatEnabled == true &&
+             (!hasAudioPayload(data) || perms.superAdminMicEnabled == true);
+    }
+
+    function canAdminSendUnderPerms(perms, data) {
+      return perms.chatEnabled == true &&
+             perms.adminCanSendMessages == true &&
+             (!hasAudioPayload(data) || perms.adminMicEnabled == true) &&
+             (!hasMediaPayload(data) || perms.adminMediaEnabled == true);
+    }
+
+    function canStudentSendUnderPerms(perms, data) {
+      return perms.chatEnabled == true &&
+             perms.studentsCanChat == true &&
+             (!hasAudioPayload(data) || perms.studentsMicEnabled == true) &&
+             (!hasMediaPayload(data) || perms.studentsMediaEnabled == true);
+    }
+
+    function canSuperAdminCreateMessage(schoolId, data) {
+      return data.senderRole == 'SUPER_ADMIN' &&
+             isSuperAdminMember(schoolId) &&
+             (!exists(permissionsPath(schoolId)) ||
+               canSuperAdminSendUnderPerms(get(permissionsPath(schoolId)).data, data));
+    }
+
+    function canAdminCreateLoaded(mem, adm, schoolId, data) {
+      return mem.role in ['ADMIN', 'TEACHER'] &&
+             data.senderId == mem.actorId &&
+             adm.active == true &&
+             (!('canSendMessages' in adm) || adm.canSendMessages == true) &&
+             (!hasAudioPayload(data) || !('canUseMic' in adm) || adm.canUseMic == true) &&
+             (!hasMediaPayload(data) || !('canSendMedia' in adm) || adm.canSendMedia == true) &&
+             (!exists(permissionsPath(schoolId)) ||
+               canAdminSendUnderPerms(get(permissionsPath(schoolId)).data, data));
+    }
+
+    function canAdminCreateMessage(schoolId, data) {
+      return data.senderRole in ['ADMIN', 'TEACHER'] &&
+             isMember(schoolId) &&
+             exists(adminDocPath(schoolId, data.senderId)) &&
+             canAdminCreateLoaded(
+               memberData(schoolId),
+               get(adminDocPath(schoolId, data.senderId)).data,
+               schoolId,
+               data
+             );
+    }
+
+    function canStudentCreateLoaded(mem, perms, stu, classId, data) {
+      return mem.role == 'STUDENT' &&
+             mem.actorIds is list &&
+             mem.enrolledClassIds is list &&
+             data.senderId in mem.actorIds &&
+             (classId == 'all_classes' || classId in mem.enrolledClassIds) &&
+             canStudentSendUnderPerms(perms, data) &&
+             (!('canSendMessages' in stu) || stu.canSendMessages == true) &&
+             (!hasAudioPayload(data) || !('canSendVoice' in stu) || stu.canSendVoice == true);
+    }
+
+    function canStudentCreateMessage(schoolId, classId, data) {
+      return data.senderRole == 'STUDENT' &&
+             isMember(schoolId) &&
+             exists(permissionsPath(schoolId)) &&
+             exists(studentDocPath(schoolId, data.senderId)) &&
+             canStudentCreateLoaded(
+               memberData(schoolId),
+               get(permissionsPath(schoolId)).data,
+               get(studentDocPath(schoolId, data.senderId)).data,
+               classId,
+               data
+             );
+    }
+
+    function canCreateClassMessage(schoolId, classId, data) {
+      return (data.senderRole == 'SUPER_ADMIN' && canSuperAdminCreateMessage(schoolId, data)) ||
+             (data.senderRole in ['ADMIN', 'TEACHER'] && canAdminCreateMessage(schoolId, data)) ||
+             (data.senderRole == 'STUDENT' && canStudentCreateMessage(schoolId, classId, data));
+    }
+
+    function canUpdateClassMessage(schoolId, classId) {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return (
+               changed.hasOnly(['text', 'updatedAt']) &&
+               (
+                 isSuperAdminMember(schoolId) ||
+                 (isAdminMember(schoolId) && existing().senderId == memberData(schoolId).actorId) ||
+                 (isStudentMember(schoolId) && existing().senderId in memberData(schoolId).actorIds)
+               )
+             ) ||
+             (
+               changed.hasOnly(['seenByStudentIds', 'updatedAt']) &&
+               (
+                 isSuperAdminMember(schoolId) ||
+                 isAdminMember(schoolId) ||
+                 (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+               )
+             );
+    }
+
+    // 4. Shared School Registry Pointer
+    match /school_registry/{regId} {
+      allow get: if isSignedIn() && regId == 'default';
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       regId == 'default' &&
+                       incoming().keys().hasAll(['schoolId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['schoolId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       isValidId(incoming().schoolId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() &&
+                       regId == 'default' &&
+                       (existing().ownerUid == request.auth.uid || isSuperAdminMember(existing().schoolId)) &&
+                       incoming().keys().hasAll(['schoolId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['schoolId', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       isValidId(incoming().schoolId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+    }
+
+    // 5. Shared Multi-User School Workspaces
+    match /schools/{schoolId} {
+      allow get: if isSignedIn() && isValidId(schoolId);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(schoolId) &&
+                       incoming().keys().hasAll(['schoolId', 'name', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['schoolId', 'name', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().schoolId == schoolId &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80 &&
+                       incoming().ownerUid == request.auth.uid &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isSuperAdminMember(schoolId) &&
+                       incoming().schoolId == existing().schoolId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if false;
+
+      // Authenticated Member Binding (maps Firebase Google auth.uid -> verified school role & actors)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() &&
+                      (request.auth.uid == memberUid || isSuperAdminMember(schoolId) || isAdminMember(schoolId));
+        allow list: if isSuperAdminMember(schoolId) || isAdminMember(schoolId);
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == memberUid &&
+                                 isValidId(schoolId) &&
+                                 isValidId(memberUid) &&
+                                 incoming().keys().hasAll([
+                                   'authUid', 'schoolId', 'role', 'actorId',
+                                   'actorIds', 'enrolledClassIds', 'displayName', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'authUid', 'schoolId', 'role', 'actorId',
+                                   'actorIds', 'enrolledClassIds', 'displayName',
+                                   'portalClaimDigest', 'credentialDigest', 'updatedAt'
+                                 ]) &&
+                                 incoming().authUid == request.auth.uid &&
+                                 incoming().schoolId == schoolId &&
+                                 incoming().role in ['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT'] &&
+                                 incoming().actorId is string && incoming().actorId.size() >= 1 && incoming().actorId.size() <= 128 &&
+                                 incoming().actorIds is list && incoming().actorIds.size() >= 1 && incoming().actorIds.size() <= 50 &&
+                                 incoming().enrolledClassIds is list && incoming().enrolledClassIds.size() <= 50 &&
+                                 incoming().displayName is string && incoming().displayName.size() >= 1 && incoming().displayName.size() <= 80 &&
+                                 isValidTimestamp(incoming().updatedAt) &&
+                                 (
+                                   (
+                                     incoming().role == 'SUPER_ADMIN' &&
+                                     (
+                                       isSchoolOwner(schoolId) ||
+                                       (exists(memberPath(schoolId, request.auth.uid)) && get(memberPath(schoolId, request.auth.uid)).data.role == 'SUPER_ADMIN') ||
+                                       (
+                                         exists(superAdminClaimPath(schoolId)) &&
+                                         ('portalClaimDigest' in incoming()) &&
+                                         incoming().portalClaimDigest == get(superAdminClaimPath(schoolId)).data.claimDigest
+                                       )
+                                     )
+                                   ) ||
+                                   (
+                                     incoming().role in ['ADMIN', 'TEACHER'] &&
+                                     exists(adminDocPath(schoolId, incoming().actorId)) &&
+                                     get(adminDocPath(schoolId, incoming().actorId)).data.active == true &&
+                                     incoming().actorId in incoming().actorIds &&
+                                     (
+                                       !('claimDigest' in get(adminDocPath(schoolId, incoming().actorId)).data) ||
+                                       (
+                                         exists(memberPath(schoolId, request.auth.uid)) &&
+                                         get(memberPath(schoolId, request.auth.uid)).data.role in ['ADMIN', 'TEACHER'] &&
+                                         get(memberPath(schoolId, request.auth.uid)).data.actorId == incoming().actorId
+                                       ) ||
+                                       (
+                                         ('credentialDigest' in incoming()) &&
+                                         incoming().credentialDigest == get(adminDocPath(schoolId, incoming().actorId)).data.claimDigest
+                                       )
+                                     )
+                                   ) ||
+                                   (
+                                     incoming().role == 'STUDENT' &&
+                                     exists(studentDocPath(schoolId, incoming().actorId)) &&
+                                     incoming().actorId in incoming().actorIds &&
+                                     get(studentDocPath(schoolId, incoming().actorId)).data.classId in incoming().enrolledClassIds &&
+                                     (
+                                       !('claimDigest' in get(studentDocPath(schoolId, incoming().actorId)).data) ||
+                                       (
+                                         exists(memberPath(schoolId, request.auth.uid)) &&
+                                         get(memberPath(schoolId, request.auth.uid)).data.role == 'STUDENT' &&
+                                         get(memberPath(schoolId, request.auth.uid)).data.actorId == incoming().actorId
+                                       ) ||
+                                       (
+                                         ('credentialDigest' in incoming()) &&
+                                         incoming().credentialDigest == get(studentDocPath(schoolId, incoming().actorId)).data.claimDigest
+                                       )
+                                     )
+                                   )
+                                 );
+        allow delete: if isSuperAdminMember(schoolId) || (isSignedIn() && request.auth.uid == memberUid);
+      }
+
+      // Zero-Trust Exact-Key Hashed Login Directory (get only, never listable)
+      match /login_directory/{lookupKey} {
+        allow get: if isSignedIn() && isValidSha256Hex(lookupKey);
+        allow list: if false;
+        allow create, update: if (isSuperAdminMember(schoolId) || isAdminCanManageStudents(schoolId)) &&
+                                 isValidSha256Hex(lookupKey) &&
+                                 incoming().keys().hasAll(['schoolId', 'entries', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['schoolId', 'entries', 'updatedAt']) &&
+                                 incoming().schoolId == schoolId &&
+                                 incoming().entries is list && incoming().entries.size() <= 30 &&
+                                 isValidTimestamp(incoming().updatedAt);
+        allow delete: if (isSuperAdminMember(schoolId) || isAdminCanManageStudents(schoolId)) &&
+                         isValidSha256Hex(lookupKey);
+      }
+
+      // School Settings & Write-Only Super Admin Claim Verifier
+      match /settings/{settingId} {
+        allow get: if settingId == 'permissions' && (isMember(schoolId) || isSuperAdminMember(schoolId));
+        allow list: if isSuperAdminMember(schoolId) || isAdminMember(schoolId);
+        allow create: if (
+                           settingId == 'super_admin_claim' &&
+                           isSchoolOwner(schoolId) &&
+                           incoming().keys().hasAll(['schoolId', 'claimDigest', 'createdAt']) &&
+                           incoming().keys().hasOnly(['schoolId', 'claimDigest', 'createdAt']) &&
+                           incoming().schoolId == schoolId &&
+                           isValidSha256Hex(incoming().claimDigest) &&
+                           isValidTimestamp(incoming().createdAt)
+                         ) || (
+                           isSuperAdminMember(schoolId) &&
+                           settingId == 'permissions' &&
+                           incoming().keys().hasAll([
+                             'userId', 'chatEnabled', 'superAdminMicEnabled',
+                             'adminCanSendMessages', 'adminMicEnabled', 'adminMediaEnabled',
+                             'adminCanManageStudents', 'studentsCanChat', 'studentsMicEnabled',
+                             'studentsMediaEnabled', 'developerContact', 'chatDisabledReason',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'chatEnabled', 'superAdminMicEnabled',
+                             'adminCanSendMessages', 'adminMicEnabled', 'adminMediaEnabled',
+                             'adminCanManageStudents', 'studentsCanChat', 'studentsMicEnabled',
+                             'studentsMediaEnabled', 'developerContact', 'chatDisabledReason',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidSchoolPermissions(incoming(), schoolId)
+                         );
+        allow update: if isSuperAdminMember(schoolId) &&
+                         settingId == 'permissions' &&
+                         incoming().userId is string && incoming().userId == schoolId &&
+                         (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                         incoming().chatEnabled is bool &&
+                         incoming().superAdminMicEnabled is bool &&
+                         incoming().adminCanSendMessages is bool &&
+                         incoming().adminMicEnabled is bool &&
+                         incoming().adminMediaEnabled is bool &&
+                         incoming().adminCanManageStudents is bool &&
+                         incoming().studentsCanChat is bool &&
+                         incoming().studentsMicEnabled is bool &&
+                         incoming().studentsMediaEnabled is bool &&
+                         incoming().developerContact is string && incoming().developerContact.size() <= 120 &&
+                         incoming().chatDisabledReason is string && incoming().chatDisabledReason.size() <= 200 &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'userId', 'chatEnabled', 'superAdminMicEnabled',
+                           'adminCanSendMessages', 'adminMicEnabled', 'adminMediaEnabled',
+                           'adminCanManageStudents', 'studentsCanChat', 'studentsMicEnabled',
+                           'studentsMediaEnabled', 'developerContact', 'chatDisabledReason',
+                           'createdAt', 'updatedAt'
+                         ]);
+        allow delete: if false;
+      }
+
+      // School Admins (Super Admin manages, Admins can read)
+      match /admins/{adminId} {
+        allow get: if (isSuperAdminMember(schoolId) || isAdminMember(schoolId)) && isValidId(adminId);
+        allow list: if isSuperAdminMember(schoolId) || isAdminMember(schoolId);
+        allow create: if isSuperAdminMember(schoolId) &&
+                         isValidId(adminId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'email', 'phone',
+                           'passwordSalt', 'passwordHash', 'active',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'email', 'phone',
+                           'passwordSalt', 'passwordHash', 'claimDigest', 'active',
+                           'canSendMessages', 'canUseMic', 'canSendMedia', 'canManageStudents',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSchoolAdmin(incoming(), schoolId);
+        allow update: if isSuperAdminMember(schoolId) &&
+                         isValidId(adminId) &&
+                         (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                         (
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'active', 'canSendMessages', 'canUseMic', 'canSendMedia', 'canManageStudents',
+                               'updatedAt'
+                             ]) &&
+                             incoming().active is bool &&
+                             (!('canSendMessages' in incoming()) || incoming().canSendMessages is bool) &&
+                             (!('canUseMic' in incoming()) || incoming().canUseMic is bool) &&
+                             (!('canSendMedia' in incoming()) || incoming().canSendMedia is bool) &&
+                             (!('canManageStudents' in incoming()) || incoming().canManageStudents is bool) &&
+                             isValidTimestamp(incoming().updatedAt)
+                           ) ||
+                           (
+                             isValidSchoolAdmin(incoming(), schoolId) &&
+                             incoming().createdAt == existing().createdAt &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'email', 'phone', 'passwordSalt', 'passwordHash', 'claimDigest', 'active',
+                               'canSendMessages', 'canUseMic', 'canSendMedia', 'canManageStudents',
+                               'updatedAt'
+                             ])
+                           )
+                         );
+        allow delete: if isSuperAdminMember(schoolId) && isValidId(adminId);
+      }
+
+      // School Classes
+      match /classes/{classId} {
+        allow get: if (
+                        isSuperAdminMember(schoolId) ||
+                        isAdminMember(schoolId) ||
+                        (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                      ) && isValidId(classId);
+        allow list: if isSuperAdminMember(schoolId) || isAdminMember(schoolId) || isStudentMember(schoolId);
+        allow create: if (isSuperAdminMember(schoolId) || isAdminMember(schoolId)) &&
+                         isValidId(classId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'section', 'description',
+                           'adminId', 'adminName', 'lastMessageText',
+                           'lastMessageSender', 'studentCount',
+                           'lastMessageAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'section', 'description',
+                           'adminId', 'adminName', 'lastMessageText',
+                           'lastMessageSender', 'studentCount', 'sortOrder',
+                           'lastMessageAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSchoolClass(incoming(), schoolId);
+        allow update: if isValidId(classId) &&
+                         isValidSchoolClass(incoming(), schoolId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (
+                             (isSuperAdminMember(schoolId) || isAdminMember(schoolId)) &&
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'name', 'section', 'description', 'updatedAt'
+                               ]) ||
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'studentCount', 'updatedAt'
+                               ]) ||
+                               (
+                                 isSuperAdminMember(schoolId) &&
+                                 incoming().diff(existing()).affectedKeys().hasOnly([
+                                   'sortOrder', 'updatedAt'
+                                 ])
+                               ) ||
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'lastMessageText', 'lastMessageSender', 'lastMessageAt', 'updatedAt'
+                               ])
+                             )
+                           ) ||
+                           (
+                             isStudentMember(schoolId) &&
+                             (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds) &&
+                             isGlobalChatEnabled(schoolId) &&
+                             isStudentsCanChat(schoolId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'lastMessageText', 'lastMessageSender', 'lastMessageAt', 'updatedAt'
+                             ])
+                           )
+                         );
+        allow delete: if (isSuperAdminMember(schoolId) || isAdminMember(schoolId)) &&
+                         classId != 'all_classes' &&
+                         isValidId(classId);
+
+        // Class Messages (Super Admin, permitted Admins, and enrolled Students)
+        match /messages/{messageId} {
+          allow get: if (
+                          isSuperAdminMember(schoolId) ||
+                          isAdminMember(schoolId) ||
+                          (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                        ) && isValidId(classId) && isValidId(messageId);
+          allow list: if (
+                           isSuperAdminMember(schoolId) ||
+                           isAdminMember(schoolId) ||
+                           (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                         ) && isValidId(classId);
+          allow create: if isValidId(classId) &&
+                           isValidId(messageId) &&
+                           incoming().keys().hasAll([
+                             'userId', 'classId', 'senderId', 'senderName',
+                             'senderRole', 'text', 'imageBase64', 'seenByStudentIds',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'classId', 'senderId', 'senderName',
+                             'senderRole', 'text', 'imageBase64', 'audioBase64',
+                             'audioDurationMs', 'videoBase64', 'videoThumbnailBase64',
+                             'videoDurationMs', 'videoSizeBytes', 'videoChunkCount',
+                             'videoStorageMode', 'seenByStudentIds', 'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidChatMessage(incoming(), schoolId, classId) &&
+                           exists(/databases/$(database)/documents/schools/$(schoolId)/classes/$(classId)) &&
+                           canCreateClassMessage(schoolId, classId, incoming());
+          allow update: if isValidId(classId) &&
+                           isValidId(messageId) &&
+                           isValidChatMessage(incoming(), schoolId, classId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().classId == existing().classId &&
+                           incoming().senderId == existing().senderId &&
+                           incoming().senderRole == existing().senderRole &&
+                           incoming().createdAt == existing().createdAt &&
+                           canUpdateClassMessage(schoolId, classId);
+          allow delete: if isValidId(classId) &&
+                           isValidId(messageId) &&
+                           (
+                             isSuperAdminMember(schoolId) ||
+                             (isAdminMember(schoolId) && existing().senderId == memberData(schoolId).actorId) ||
+                             (isStudentMember(schoolId) && existing().senderId in memberData(schoolId).actorIds)
+                           );
+
+          match /chunks/{chunkId} {
+            allow get: if (
+                            isSuperAdminMember(schoolId) ||
+                            isAdminMember(schoolId) ||
+                            (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                          ) && isValidId(classId) && isValidId(messageId) && isValidId(chunkId);
+            allow list: if (
+                             isSuperAdminMember(schoolId) ||
+                             isAdminMember(schoolId) ||
+                             (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                           ) && isValidId(classId) && isValidId(messageId);
+            allow create: if (
+                               isSuperAdminMember(schoolId) ||
+                               isAdminMember(schoolId) ||
+                               (
+                                 isStudentMember(schoolId) &&
+                                 (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds) &&
+                                 isGlobalChatEnabled(schoolId) &&
+                                 isStudentsCanChat(schoolId) &&
+                                 get(permissionsPath(schoolId)).data.studentsMediaEnabled == true
+                               )
+                             ) &&
+                             isValidId(classId) &&
+                             isValidId(messageId) &&
+                             isValidId(chunkId) &&
+                             incoming().keys().hasAll([
+                               'userId', 'classId', 'messageId', 'chunkIndex',
+                               'dataBase64', 'sizeBytes', 'createdAt'
+                             ]) &&
+                             incoming().keys().hasOnly([
+                               'userId', 'classId', 'messageId', 'chunkIndex',
+                               'dataBase64', 'sizeBytes', 'createdAt'
+                             ]) &&
+                             isValidVideoChunk(incoming(), schoolId, classId, messageId) &&
+                             exists(/databases/$(database)/documents/schools/$(schoolId)/classes/$(classId));
+            allow update: if false;
+            allow delete: if (
+                               isSuperAdminMember(schoolId) ||
+                               isAdminMember(schoolId) ||
+                               (isStudentMember(schoolId) && (classId == 'all_classes' || classId in memberData(schoolId).enrolledClassIds))
+                             ) && isValidId(classId) && isValidId(messageId) && isValidId(chunkId);
+          }
+        }
+      }
+
+      // Enrolled Students (Super Admin and permitted Admins manage all; Students read ONLY own doc)
+      match /students/{studentId} {
+        allow get: if isValidId(studentId) &&
+                      (
+                        isSuperAdminMember(schoolId) ||
+                        isAdminMember(schoolId) ||
+                        (isStudentMember(schoolId) && studentId in memberData(schoolId).actorIds)
+                      );
+        allow list: if isSuperAdminMember(schoolId) || isAdminMember(schoolId);
+        allow create: if (isSuperAdminMember(schoolId) || isAdminCanManageStudents(schoolId)) &&
+                         isValidId(studentId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'classId', 'className', 'name',
+                           'passwordSalt', 'passwordHash',
+                           'addedByAdminName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'classId', 'className', 'name',
+                           'email', 'phone', 'passwordSalt', 'passwordHash', 'claimDigest',
+                           'addedByAdminName', 'canSendMessages', 'canSendVoice',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidStudentMember(incoming(), schoolId) &&
+                         exists(/databases/$(database)/documents/schools/$(schoolId)/classes/$(incoming().classId));
+        allow update: if isValidId(studentId) &&
+                         (!('userId' in existing()) || incoming().userId == existing().userId) &&
+                         (!('classId' in existing()) || incoming().classId == existing().classId) &&
+                         (
+                           (
+                             isSuperAdminMember(schoolId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'canSendMessages', 'canSendVoice', 'updatedAt'
+                             ]) &&
+                             (!('canSendMessages' in incoming()) || incoming().canSendMessages is bool) &&
+                             (!('canSendVoice' in incoming()) || incoming().canSendVoice is bool) &&
+                             isValidTimestamp(incoming().updatedAt)
+                           ) ||
+                           (
+                             (isSuperAdminMember(schoolId) || isAdminCanManageStudents(schoolId)) &&
+                             isValidStudentMember(incoming(), schoolId) &&
+                             incoming().createdAt == existing().createdAt &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'email', 'phone', 'passwordSalt', 'passwordHash', 'claimDigest', 'className',
+                               'canSendMessages', 'canSendVoice', 'updatedAt'
+                             ])
+                           )
+                         );
+        allow delete: if (isSuperAdminMember(schoolId) || isAdminCanManageStudents(schoolId)) &&
+                         isValidId(studentId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "School Chat",
+  "description": "WhatsApp-style school group chat app with Super Admin, Admin, Class groups, and Student messaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
